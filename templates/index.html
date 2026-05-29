@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Novel Analyzer — AI 小说分析与分镜</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app">
+
+    <!-- ═══ Top Bar ═══ -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="logo-icon">&#9670;</span>
+        <span class="logo-text">Novel Analyzer</span>
+        <span class="logo-badge">v1.0</span>
+      </div>
+      <div class="topbar-right">
+        <div class="key-group">
+          <div class="key-field">
+            <label>DeepSeek</label>
+            <input type="password" id="deepseekKey" placeholder="DeepSeek API Key">
+          </div>
+          <div class="key-field">
+            <label>豆包</label>
+            <input type="password" id="doubaoKey" placeholder="豆包/火山引擎 API Key">
+          </div>
+        </div>
+        <button class="btn btn-sm" id="saveKeysBtn">保存 Key</button>
+        <span class="status-badge" id="statusBadge">就绪</span>
+      </div>
+    </header>
+
+    <!-- ═══ Main ═══ -->
+    <div class="main-layout">
+
+      <!-- ─── Left: Input Panel ─── -->
+      <aside class="input-panel">
+        <div class="panel-header">
+          <h3>小说文本</h3>
+          <span class="char-count" id="charCount">0 字</span>
+        </div>
+        <textarea id="novelInput" placeholder="在此粘贴或输入小说文本……&#10;&#10;支持 100 - 10,000 字"></textarea>
+        <button class="btn btn-primary" id="analyzeBtn">
+          <span class="btn-icon">&#9654;</span>
+          开始分析
+        </button>
+      </aside>
+
+      <!-- ─── Right: Results Panel ─── -->
+      <section class="results-panel">
+
+        <nav class="tabs" id="tabBar">
+          <button class="tab active" data-tab="scene">叙事场景</button>
+          <button class="tab" data-tab="prompts">提示词 <span class="tab-badge" id="promptBadge">0</span></button>
+          <button class="tab" data-tab="storyboard">分镜脚本 <span class="tab-badge" id="storyboardBadge">0</span></button>
+          <button class="tab" data-tab="gallery">生成图片 <span class="tab-badge" id="galleryBadge">0</span></button>
+        </nav>
+
+        <!-- ── Tab: Scene Analysis ── -->
+        <div class="tab-content active" id="tabScene">
+          <div class="placeholder" id="scenePlaceholder">
+            <div class="placeholder-icon">&#9670;</div>
+            <h3>等待分析</h3>
+            <p>在左侧输入小说文本，点击「开始分析」</p>
+          </div>
+          <div id="sceneContent" class="hidden">
+            <section class="card-section">
+              <h4 class="section-title">&#9672; 叙事场景分割</h4>
+              <div id="segmentsList"></div>
+            </section>
+            <section class="card-section">
+              <h4 class="section-title">&#9672; 视觉风格分析</h4>
+              <div id="styleCard" class="style-card" contenteditable="true"></div>
+            </section>
+            <section class="card-section">
+              <h4 class="section-title">&#9672; 场景列表</h4>
+              <div id="scenesList" class="card-grid"></div>
+            </section>
+            <section class="card-section">
+              <h4 class="section-title">&#9672; 人物列表</h4>
+              <div id="charactersList" class="card-grid"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- ── Tab: Prompts ── -->
+        <div class="tab-content" id="tabPrompts">
+          <div class="placeholder" id="promptPlaceholder">
+            <div class="placeholder-icon">&#9998;</div>
+            <h3>暂无提示词</h3>
+            <p>先分析小说，提示词会自动生成，你可以直接编辑修改</p>
+          </div>
+          <div id="promptContent" class="hidden">
+            <div class="prompt-toolbar">
+              <span class="prompt-toolbar-title">&#10003; 勾选需要生成的提示词，双击内容可直接编辑</span>
+              <label class="select-all-label">
+                <input type="checkbox" id="selectAllPrompts" checked>
+                全选 / 取消
+              </label>
+            </div>
+            <section class="card-section">
+              <h4 class="section-title">&#127916; 场景文生图提示词</h4>
+              <div id="scenePromptList"></div>
+            </section>
+            <section class="card-section">
+              <h4 class="section-title">&#128100; 人物白底三视图提示词</h4>
+              <div id="charPromptList"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- ── Tab: Storyboard ── -->
+        <div class="tab-content" id="tabStoryboard">
+          <div class="placeholder" id="storyboardPlaceholder">
+            <div class="placeholder-icon">&#127916;</div>
+            <h3>暂无分镜</h3>
+            <p>分析完成后将自动生成专业导演分镜脚本</p>
+          </div>
+          <div id="storyboardContent" class="hidden">
+            <div class="storyboard-toolbar">
+              <span class="prompt-toolbar-title">双击表格单元格可编辑内容</span>
+            </div>
+            <div class="table-wrap">
+              <table id="storyboardTable">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>场景</th>
+                    <th>景别</th>
+                    <th>运镜</th>
+                    <th>构图</th>
+                    <th>光影</th>
+                    <th>画面内容</th>
+                    <th>时长(s)</th>
+                    <th>音效</th>
+                  </tr>
+                </thead>
+                <tbody id="storyboardBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── Tab: Gallery ── -->
+        <div class="tab-content" id="tabGallery">
+          <div class="placeholder" id="galleryPlaceholder">
+            <div class="placeholder-icon">&#128247;</div>
+            <h3>尚未生成图片</h3>
+            <p>编辑好提示词后，点击下方「生成图片」按钮</p>
+          </div>
+          <div id="galleryContent" class="hidden">
+            <div class="gallery-toolbar">
+              <button class="btn btn-sm" id="deleteAllImagesBtn">&#128465; 删除全部</button>
+            </div>
+            <div class="gallery-grid" id="galleryGrid"></div>
+          </div>
+        </div>
+
+      </section>
+    </div>
+
+    <!-- ═══ Bottom Bar ═══ -->
+    <footer class="bottombar">
+      <div class="bottombar-left">
+        <span id="statusText">等待输入...</span>
+      </div>
+      <div class="bottombar-right">
+        <button class="btn btn-accent" id="generateBtn" disabled>
+          <span class="btn-icon">&#9889;</span>
+          生成图片
+        </button>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- ═══ Image Preview Modal ═══ -->
+  <div id="previewModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <span class="modal-title" id="previewTitle">预览</span>
+        <div class="modal-actions">
+          <button class="modal-btn" id="downloadBtn" title="下载">&#11015;</button>
+          <button class="modal-btn close-btn" id="closePreviewBtn" title="关闭">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <img id="previewImage" src="" alt="preview">
+      </div>
+    </div>
+  </div>
+
+  <div id="loadingOverlay" class="hidden">
+    <div class="loading-spinner"></div>
+    <p id="loadingText">分析中...</p>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
