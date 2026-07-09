@@ -17,18 +17,33 @@
         <span class="logo-badge">v1.0</span>
       </div>
       <div class="topbar-right">
-        <div class="key-group">
-          <div class="key-field">
-            <label>DeepSeek</label>
-            <input type="password" id="deepseekKey" placeholder="DeepSeek API Key">
-          </div>
-          <div class="key-field">
-            <label>豆包</label>
-            <input type="password" id="doubaoKey" placeholder="豆包/火山引擎 API Key">
+        <div class="lang-switcher">
+          <button class="lang-btn" id="langBtn" title="Switch language">🌐 <span id="langLabel">中文</span></button>
+          <div class="lang-dropdown hidden" id="langDropdown">
+            <button class="lang-option" data-lang="zh">🇨🇳 中文</button>
+            <button class="lang-option" data-lang="en">🇺🇸 English</button>
+            <button class="lang-option" data-lang="es">🇪🇸 Español</button>
           </div>
         </div>
-        <button class="btn btn-sm" id="saveKeysBtn">保存 Key</button>
-        <span class="status-badge" id="statusBadge">就绪</span>
+        <div class="model-group">
+          <div class="model-field">
+            <label data-i18n="model.deepseek">分析模型</label>
+            <select id="deepseekModel">
+              <option value="flash" data-i18n="model.deepseek.flash">DeepSeek V4 Flash</option>
+              <option value="pro" data-i18n="model.deepseek.pro">DeepSeek V4 Pro</option>
+            </select>
+          </div>
+          <div class="model-field">
+            <label data-i18n="model.doubao">生图模型</label>
+            <select id="doubaoModel">
+              <option value="seedream4" data-i18n="model.doubao.seedream4">豆包 Seedream 4.0</option>
+              <option value="seedream45" data-i18n="model.doubao.seedream45">豆包 Seedream 4.5（当前）</option>
+              <option value="seedream5" data-i18n="model.doubao.seedream5">豆包 Seedream 5.0</option>
+            </select>
+          </div>
+        </div>
+        <span class="key-note" data-i18n="model.keyNote">API Key 已在服务器配置</span>
+        <span class="status-badge" id="statusBadge" data-i18n="status.ready">就绪</span>
       </div>
     </header>
 
@@ -38,13 +53,21 @@
       <!-- ─── Left: Input Panel ─── -->
       <aside class="input-panel">
         <div class="panel-header">
-          <h3>小说文本</h3>
-          <span class="char-count" id="charCount">0 字</span>
+          <h3 data-i18n="input.title">小说文本</h3>
+          <span class="char-count" id="charCount">0 <span data-i18n="input.charCount" data-i18n-attr="suffix">字</span></span>
         </div>
         <textarea id="novelInput" placeholder="在此粘贴或输入小说文本……&#10;&#10;支持 100 - 10,000 字"></textarea>
+        <div class="analysis-lang-row">
+          <label data-i18n="lang.analysisLabel">分析输出语言</label>
+          <select id="analysisLang">
+            <option value="zh" data-i18n="lang.analysisZh">中文</option>
+            <option value="en" data-i18n="lang.analysisEn">English</option>
+            <option value="es" data-i18n="lang.analysisEs">Español</option>
+          </select>
+        </div>
         <button class="btn btn-primary" id="analyzeBtn">
           <span class="btn-icon">&#9654;</span>
-          开始分析
+          <span data-i18n="input.analyze">开始分析</span>
         </button>
       </aside>
 
@@ -52,34 +75,34 @@
       <section class="results-panel">
 
         <nav class="tabs" id="tabBar">
-          <button class="tab active" data-tab="scene">叙事场景</button>
-          <button class="tab" data-tab="prompts">提示词 <span class="tab-badge" id="promptBadge">0</span></button>
-          <button class="tab" data-tab="storyboard">分镜脚本 <span class="tab-badge" id="storyboardBadge">0</span></button>
-          <button class="tab" data-tab="gallery">生成图片 <span class="tab-badge" id="galleryBadge">0</span></button>
+          <button class="tab active" data-tab="scene" data-i18n="tab.scene">叙事场景</button>
+          <button class="tab" data-tab="prompts"><span data-i18n="tab.prompts">提示词</span> <span class="tab-badge" id="promptBadge">0</span></button>
+          <button class="tab" data-tab="storyboard"><span data-i18n="tab.storyboard">分镜脚本</span> <span class="tab-badge" id="storyboardBadge">0</span></button>
+          <button class="tab" data-tab="gallery"><span data-i18n="tab.gallery">生成图片</span> <span class="tab-badge" id="galleryBadge">0</span></button>
         </nav>
 
         <!-- ── Tab: Scene Analysis ── -->
         <div class="tab-content active" id="tabScene">
           <div class="placeholder" id="scenePlaceholder">
             <div class="placeholder-icon">&#9670;</div>
-            <h3>等待分析</h3>
-            <p>在左侧输入小说文本，点击「开始分析」</p>
+            <h3 data-i18n="placeholder.sceneTitle">等待分析</h3>
+            <p data-i18n="placeholder.sceneDesc">在左侧输入小说文本，点击「开始分析」</p>
           </div>
           <div id="sceneContent" class="hidden">
             <section class="card-section">
-              <h4 class="section-title">&#9672; 叙事场景分割</h4>
+              <h4 class="section-title" data-i18n="section.segments">&#9672; 叙事场景分割</h4>
               <div id="segmentsList"></div>
             </section>
-            <section class="card-section">
-              <h4 class="section-title">&#9672; 视觉风格分析</h4>
+            <section class="card-section" id="visualStyleSection">
+              <h4 class="section-title" data-i18n="section.visualStyle">&#9672; 视觉风格分析</h4>
               <div id="styleCard" class="style-card" contenteditable="true"></div>
             </section>
             <section class="card-section">
-              <h4 class="section-title">&#9672; 场景列表</h4>
+              <h4 class="section-title" data-i18n="section.scenes">&#9672; 场景列表</h4>
               <div id="scenesList" class="card-grid"></div>
             </section>
             <section class="card-section">
-              <h4 class="section-title">&#9672; 人物列表</h4>
+              <h4 class="section-title" data-i18n="section.characters">&#9672; 人物列表</h4>
               <div id="charactersList" class="card-grid"></div>
             </section>
           </div>
@@ -89,23 +112,43 @@
         <div class="tab-content" id="tabPrompts">
           <div class="placeholder" id="promptPlaceholder">
             <div class="placeholder-icon">&#9998;</div>
-            <h3>暂无提示词</h3>
-            <p>先分析小说，提示词会自动生成，你可以直接编辑修改</p>
+            <h3 data-i18n="placeholder.promptTitle">暂无提示词</h3>
+            <p data-i18n="placeholder.promptDesc">先分析小说，提示词会自动生成，你可以直接编辑修改</p>
           </div>
           <div id="promptContent" class="hidden">
             <div class="prompt-toolbar">
-              <span class="prompt-toolbar-title">&#10003; 勾选需要生成的提示词，双击内容可直接编辑</span>
+              <span class="prompt-toolbar-title" data-i18n="prompt.toolbar">&#10003; 勾选需要生成的提示词，内容可直接编辑，自动保存</span>
               <label class="select-all-label">
                 <input type="checkbox" id="selectAllPrompts" checked>
-                全选 / 取消
+                <span data-i18n="prompt.selectAll">全选 / 取消</span>
               </label>
             </div>
+            <div class="style-picker" id="stylePicker">
+              <div class="style-picker-header">
+                <span class="style-picker-title" data-i18n="style.pickerTitle">&#127912; 一键换风格</span>
+                <span class="style-picker-desc" data-i18n="style.pickerDesc">点击下方风格，自动替换所有提示词中的视觉风格描述</span>
+              </div>
+              <div class="style-picker-grid" id="stylePickerGrid">
+                <button class="style-btn" data-style="realistic" data-i18n="style.realistic.name">写实油画</button>
+                <button class="style-btn" data-style="ghibli" data-i18n="style.ghibli.name">吉卜力动画</button>
+                <button class="style-btn" data-style="cyberpunk" data-i18n="style.cyberpunk.name">赛博朋克</button>
+                <button class="style-btn" data-style="inkwash" data-i18n="style.inkwash.name">水墨中国风</button>
+                <button class="style-btn" data-style="shinkai" data-i18n="style.shinkai.name">新海诚风格</button>
+                <button class="style-btn" data-style="baroque" data-i18n="style.baroque.name">巴洛克绘画</button>
+                <button class="style-btn" data-style="photorealistic" data-i18n="style.photorealistic.name">照片级写实</button>
+                <button class="style-btn" data-style="noir" data-i18n="style.noir.name">黑色电影</button>
+                <button class="style-btn" data-style="watercolor" data-i18n="style.watercolor.name">水彩</button>
+                <button class="style-btn" data-style="anime" data-i18n="style.anime.name">动漫</button>
+                <button class="style-btn" data-style="cg" data-i18n="style.cg.name">CG动画</button>
+                <button class="style-btn" data-style="cartoon" data-i18n="style.cartoon.name">卡通风格</button>
+              </div>
+            </div>
             <section class="card-section">
-              <h4 class="section-title">&#127916; 场景文生图提示词</h4>
+              <h4 class="section-title" data-i18n="section.scenePrompts">&#127916; 场景文生图提示词</h4>
               <div id="scenePromptList"></div>
             </section>
             <section class="card-section">
-              <h4 class="section-title">&#128100; 人物白底三视图提示词</h4>
+              <h4 class="section-title" data-i18n="section.charPrompts">&#128100; 人物白底三视图提示词</h4>
               <div id="charPromptList"></div>
             </section>
           </div>
@@ -115,26 +158,26 @@
         <div class="tab-content" id="tabStoryboard">
           <div class="placeholder" id="storyboardPlaceholder">
             <div class="placeholder-icon">&#127916;</div>
-            <h3>暂无分镜</h3>
-            <p>分析完成后将自动生成专业导演分镜脚本</p>
+            <h3 data-i18n="placeholder.storyboardTitle">暂无分镜</h3>
+            <p data-i18n="placeholder.storyboardDesc">分析完成后将自动生成专业导演分镜脚本</p>
           </div>
           <div id="storyboardContent" class="hidden">
             <div class="storyboard-toolbar">
-              <span class="prompt-toolbar-title">双击表格单元格可编辑内容</span>
+              <span class="prompt-toolbar-title" data-i18n="storyboard.toolbar">双击表格单元格可编辑内容</span>
             </div>
             <div class="table-wrap">
               <table id="storyboardTable">
                 <thead>
                   <tr>
-                    <th>#</th>
-                    <th>场景</th>
-                    <th>景别</th>
-                    <th>运镜</th>
-                    <th>构图</th>
-                    <th>光影</th>
-                    <th>画面内容</th>
-                    <th>时长(s)</th>
-                    <th>音效</th>
+                    <th data-i18n="storyboard.th_shot">#</th>
+                    <th data-i18n="storyboard.th_scene">场景</th>
+                    <th data-i18n="storyboard.th_shotType">景别</th>
+                    <th data-i18n="storyboard.th_camera">运镜</th>
+                    <th data-i18n="storyboard.th_composition">构图</th>
+                    <th data-i18n="storyboard.th_lighting">光影</th>
+                    <th data-i18n="storyboard.th_content">画面内容</th>
+                    <th data-i18n="storyboard.th_duration">时长(s)</th>
+                    <th data-i18n="storyboard.th_audio">音效</th>
                   </tr>
                 </thead>
                 <tbody id="storyboardBody"></tbody>
@@ -147,12 +190,12 @@
         <div class="tab-content" id="tabGallery">
           <div class="placeholder" id="galleryPlaceholder">
             <div class="placeholder-icon">&#128247;</div>
-            <h3>尚未生成图片</h3>
-            <p>编辑好提示词后，点击下方「生成图片」按钮</p>
+            <h3 data-i18n="placeholder.galleryTitle">尚未生成图片</h3>
+            <p data-i18n="placeholder.galleryDesc">编辑好提示词后，点击下方「生成图片」按钮</p>
           </div>
           <div id="galleryContent" class="hidden">
             <div class="gallery-toolbar">
-              <button class="btn btn-sm" id="deleteAllImagesBtn">&#128465; 删除全部</button>
+              <button class="btn btn-sm" id="deleteAllImagesBtn" data-i18n="gallery.deleteAll">&#128465; 删除全部</button>
             </div>
             <div class="gallery-grid" id="galleryGrid"></div>
           </div>
@@ -164,12 +207,12 @@
     <!-- ═══ Bottom Bar ═══ -->
     <footer class="bottombar">
       <div class="bottombar-left">
-        <span id="statusText">等待输入...</span>
+        <span id="statusText" data-i18n="status.waiting">等待输入...</span>
       </div>
       <div class="bottombar-right">
         <button class="btn btn-accent" id="generateBtn" disabled>
           <span class="btn-icon">&#9889;</span>
-          生成图片
+          <span data-i18n="generate.btn">生成图片</span>
         </button>
       </div>
     </footer>
@@ -181,10 +224,10 @@
     <div class="modal-backdrop"></div>
     <div class="modal-content">
       <div class="modal-header">
-        <span class="modal-title" id="previewTitle">预览</span>
+        <span class="modal-title" id="previewTitle" data-i18n="modal.preview">预览</span>
         <div class="modal-actions">
-          <button class="modal-btn" id="downloadBtn" title="下载">&#11015;</button>
-          <button class="modal-btn close-btn" id="closePreviewBtn" title="关闭">&times;</button>
+          <button class="modal-btn" id="downloadBtn" data-i18n-attr="title" data-i18n="modal.download" title="下载">&#11015;</button>
+          <button class="modal-btn close-btn" id="closePreviewBtn" data-i18n-attr="title" data-i18n="modal.close" title="关闭">&times;</button>
         </div>
       </div>
       <div class="modal-body">
@@ -195,7 +238,7 @@
 
   <div id="loadingOverlay" class="hidden">
     <div class="loading-spinner"></div>
-    <p id="loadingText">分析中...</p>
+    <p id="loadingText" data-i18n="loading.analyzing">分析中...</p>
   </div>
 
   <script src="/static/app.js"></script>

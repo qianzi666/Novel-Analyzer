@@ -6,3 +6,7 @@ encryption.key
 __pycache__/
 *.pyc
 *.pyo
+
+# Build outputs
+build/
+dist/

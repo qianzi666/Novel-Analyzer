@@ -1,8 +1,84 @@
 (function () {
   "use strict";
 
+  // ──────── i18n ────────
+  let currentLang = localStorage.getItem("na_lang") || "zh";
+  let translations = {};
+
+  function t(key, params) {
+    let val = translations[key] || key;
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        val = val.replace(new RegExp("\\{" + k + "\\}", "g"), v);
+      }
+    }
+    return val;
+  }
+
+  async function loadLocale(lang) {
+    try {
+      const resp = await fetch("/api/locales/" + lang);
+      if (!resp.ok) throw new Error("locale not found");
+      translations = await resp.json();
+      currentLang = lang;
+      localStorage.setItem("na_lang", lang);
+      applyTranslations();
+      // Update lang label on the switcher button
+      document.getElementById("langLabel").textContent = translations["lang.name"] || lang;
+      // Update active state in dropdown
+      document.querySelectorAll(".lang-option").forEach((opt) => {
+        opt.classList.toggle("active", opt.dataset.lang === lang);
+      });
+      // Update HTML lang attribute
+      document.documentElement.lang = lang;
+      // Refresh dynamic content if analysis data exists
+      if (analysisData) {
+        renderAnalysis(analysisData);
+        if (savedPromptData) restoreSavedPrompts();
+        // Re-apply the currently selected style
+        if (currentStyle) {
+          setTimeout(function() { applyStyleToPrompts(currentStyle); }, 50);
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to load locale:", lang, e);
+    }
+  }
+
+  function applyTranslations() {
+    // data-i18n elements — replace textContent
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const key = el.dataset.i18n;
+      const attr = el.dataset.i18nAttr;
+      if (attr) {
+        // Translate an attribute (title, placeholder, etc.)
+        el.setAttribute(attr, t(key));
+      } else {
+        el.textContent = t(key);
+      }
+    });
+    // Update input placeholders that need translation
+    updatePlaceholders();
+    // Update tab badges are handled by re-render
+  }
+
+  function updatePlaceholders() {
+    const input = document.getElementById("novelInput");
+    if (input) {
+      input.placeholder = t("input.placeholder");
+    }
+  }
+
   // ──────── State ────────
   let analysisData = null;
+  let originalScenePrompts = [];       // EN
+  let originalCharPrompts = [];        // EN
+  let originalScenePromptsCN = [];     // 中文
+  let originalCharPromptsCN = [];      // 中文
+  let originalScenePromptsES = [];     // ES
+  let originalCharPromptsES = [];      // ES
+  let currentStyle = null;
+  let savedPromptData = null;
 
   // ──────── DOM ────────
   const $ = (s) => document.querySelector(s);
@@ -12,9 +88,8 @@
   const charCount        = $("#charCount");
   const analyzeBtn       = $("#analyzeBtn");
   const generateBtn      = $("#generateBtn");
-  const deepseekKey      = $("#deepseekKey");
-  const doubaoKey        = $("#doubaoKey");
-  const saveKeysBtn      = $("#saveKeysBtn");
+  const deepseekModel    = $("#deepseekModel");
+  const doubaoModel      = $("#doubaoModel");
   const statusBadge      = $("#statusBadge");
   const statusText       = $("#statusText");
   const tabBar           = $("#tabBar");
@@ -59,15 +134,86 @@
   const storyboardBadge = $("#storyboardBadge");
   const galleryBadge    = $("#galleryBadge");
 
+  // Analysis language selector
+  const analysisLang  = $("#analysisLang");
+  // Restore saved analysis language
+  const savedAnalysisLang = localStorage.getItem("na_analysis_lang");
+  if (savedAnalysisLang) analysisLang.value = savedAnalysisLang;
+  analysisLang.addEventListener("change", function() {
+    localStorage.setItem("na_analysis_lang", analysisLang.value);
+    // Re-render prompts to show the correct language pair
+    if (analysisData) {
+      renderAnalysis(analysisData);
+      if (savedPromptData) restoreSavedPrompts();
+      if (currentStyle) {
+        setTimeout(function() { applyStyleToPrompts(currentStyle); }, 50);
+      }
+    }
+  });
+
+  // Language switcher
+  const langBtn       = $("#langBtn");
+  const langDropdown  = $("#langDropdown");
+
   // ──────── Init ────────
-  loadKeys();
-  fetchBackendConfig();
+  // Load locale first, then keys and config
+  loadLocale(currentLang).then(function() {
+    loadModelPrefs();
+  });
 
   novelInput.addEventListener("input", updateCharCount);
   analyzeBtn.addEventListener("click", handleAnalyze);
   generateBtn.addEventListener("click", handleGenerate);
-  saveKeysBtn.addEventListener("click", saveKeys);
   deleteAllBtn.addEventListener("click", clearGallery);
+  if (deepseekModel) {
+    deepseekModel.addEventListener("change", function() {
+      localStorage.setItem("na_ds_model", deepseekModel.value);
+    });
+  }
+  if (doubaoModel) {
+    doubaoModel.addEventListener("change", function() {
+      localStorage.setItem("na_db_model", doubaoModel.value);
+    });
+  }
+
+  // Auto-save prompts on input
+  document.addEventListener("input", function(e) {
+    if (e.target.matches(".prompt-card textarea")) {
+      savePromptEdits();
+    }
+  });
+
+  // Language switcher
+  langBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    langDropdown.classList.toggle("hidden");
+  });
+  document.addEventListener("click", () => {
+    langDropdown.classList.add("hidden");
+  });
+  langDropdown.addEventListener("click", (e) => {
+    const opt = e.target.closest(".lang-option");
+    if (!opt) return;
+    const lang = opt.dataset.lang;
+    loadLocale(lang);
+    langDropdown.classList.add("hidden");
+  });
+
+  // Style picker
+  const stylePickerGrid = $("#stylePickerGrid");
+  if (stylePickerGrid) {
+    stylePickerGrid.addEventListener("click", (e) => {
+      const btn = e.target.closest(".style-btn");
+      if (!btn) return;
+      const style = btn.dataset.style;
+      if (!style) return;
+      // Update active state
+      stylePickerGrid.querySelectorAll(".style-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      currentStyle = style;
+      applyStyleToPrompts(style);
+    });
+  }
 
   // Tab switching
   tabBar.addEventListener("click", (e) => {
@@ -109,62 +255,12 @@
   });
 
   // ──────── API Keys ────────
-  function loadKeys() {
-    // Load from localStorage (user's own manual overrides)
-    const dk = localStorage.getItem("na_deepseek_key");
-    const db = localStorage.getItem("na_doubao_key");
-    deepseekKey.value = dk || "";
-    doubaoKey.value = db || "";
-    deepseekKey.placeholder = "DeepSeek API Key (留空使用后端密钥)";
-    doubaoKey.placeholder = "豆包 API Key (留空使用后端密钥)";
+  function loadModelPrefs() {
+    var ds = localStorage.getItem("na_ds_model");
+    if (deepseekModel && ds && deepseekModel.querySelector('option[value="' + ds + '"]')) deepseekModel.value = ds;
+    var db = localStorage.getItem("na_db_model");
+    if (doubaoModel && db && doubaoModel.querySelector('option[value="' + db + '"]')) doubaoModel.value = db;
   }
-
-  function fetchBackendConfig() {
-    fetch("/api/config")
-      .then((r) => r.json())
-      .then((cfg) => {
-        if (cfg.has_deepseek && !deepseekKey.value) {
-          deepseekKey.value = "BACKEND_KEY";
-          deepseekKey.placeholder = "后端已配置 (留空自动使用)";
-          deepseekKey.disabled = true;
-        }
-        if (cfg.has_doubao && !doubaoKey.value) {
-          doubaoKey.value = "BACKEND_KEY";
-          doubaoKey.placeholder = "后端已配置 (留空自动使用)";
-          doubaoKey.disabled = true;
-        }
-      })
-      .catch(() => {}); // silently fail; user can type keys manually
-  }
-  function saveKeys() {
-    const dk = deepseekKey.value.trim();
-    const db = doubaoKey.value.trim();
-    // If using backend key, don't save placeholder to localStorage
-    if (dk === "BACKEND_KEY") {
-      localStorage.removeItem("na_deepseek_key");
-    } else {
-      localStorage.setItem("na_deepseek_key", dk);
-    }
-    if (db === "BACKEND_KEY") {
-      localStorage.removeItem("na_doubao_key");
-    } else {
-      localStorage.setItem("na_doubao_key", db);
-    }
-    setStatus("online", "Keys 已保存");
-  }
-
-  function getDeepseekKey() {
-    const v = deepseekKey.value.trim();
-    if (v === "BACKEND_KEY" || v === "") return "BACKEND_KEY";
-    return v;
-  }
-
-  function getDoubaoKey() {
-    const v = doubaoKey.value.trim();
-    if (v === "BACKEND_KEY" || v === "") return "BACKEND_KEY";
-    return v;
-  }
-  // (moved above)
 
   // ──────── UI Helpers ────────
   function setStatus(type, msg) {
@@ -172,36 +268,53 @@
     statusBadge.textContent = msg;
     statusText.textContent = msg;
   }
-  function showLoading(text) { loadingText.textContent = text; loadingOverlay.classList.remove("hidden"); }
-  function hideLoading()      { loadingOverlay.classList.add("hidden"); }
-  function updateCharCount()  { charCount.textContent = novelInput.value.length + " 字"; }
-  function escHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+
+  function showLoading(text) {
+    loadingText.textContent = text;
+    loadingOverlay.classList.remove("hidden");
+  }
+
+  function hideLoading() {
+    loadingOverlay.classList.add("hidden");
+  }
+
+  function updateCharCount() {
+    const count = novelInput.value.length;
+    const suffix = t("input.charCount", { count: count });
+    charCount.textContent = suffix;
+  }
+
+  function escHtml(s) {
+    const d = document.createElement("div");
+    d.textContent = s;
+    return d.innerHTML;
+  }
 
   // ──────── Analyze ────────
   async function handleAnalyze() {
     const text = novelInput.value.trim();
-    if (!text) { setStatus("error", "请输入小说文本"); return; }
-    if (text.length < 50) { setStatus("error", "文本至少50字"); return; }
-    const apiKey = getDeepseekKey();
-    if (!apiKey) { setStatus("error", "请配置 DeepSeek API Key"); return; }
+    if (!text) { setStatus("error", t("status.error_noText")); return; }
+    if (text.length < 50) { setStatus("error", t("status.error_tooShort")); return; }
 
-    showLoading("AI 分析中... (约 10-60 秒)");
-    setStatus("busy", "分析中...");
+    showLoading(t("loading.analyzing"));
+    setStatus("busy", t("status.analyzing"));
     analyzeBtn.disabled = true;
 
     try {
+      const prompt_lang = analysisLang ? analysisLang.value : "zh";
+      const deepseek_model = deepseekModel ? deepseekModel.value : "flash";
       const resp = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, api_key: apiKey }),
+        body: JSON.stringify({ text, prompt_lang, deepseek_model }),
       });
       const data = await resp.json();
       if (data.error) { setStatus("error", data.error); hideLoading(); analyzeBtn.disabled = false; return; }
       analysisData = data;
       renderAnalysis(data);
-      setStatus("online", "分析完成");
+      setStatus("online", t("status.analysisDone"));
     } catch (err) {
-      setStatus("error", "网络错误");
+      setStatus("error", t("status.error_network"));
     }
     hideLoading();
     analyzeBtn.disabled = false;
@@ -213,7 +326,13 @@
     scenePlaceholder.classList.add("hidden");
     sceneContent.classList.remove("hidden");
     renderSegments(data.scene_analysis?.segments || []);
-    renderStyle(data.scene_analysis?.visual_style);
+    var vs = data.scene_analysis?.visual_style;
+    if (vs) {
+      renderStyle(vs);
+      $("#visualStyleSection").classList.remove("hidden");
+    } else {
+      $("#visualStyleSection").classList.add("hidden");
+    }
     renderScenes(data.scene_analysis?.scenes_mentioned || []);
     renderCharacters(data.scene_analysis?.characters_mentioned || []);
 
@@ -254,12 +373,12 @@
   }
 
   function renderStyle(style) {
-    if (!style) { styleCard.textContent = "无数据分析"; return; }
+    if (!style) { styleCard.textContent = t("analysis.notAvailable"); return; }
     styleCard.innerHTML = `
-      <p><span class="style-label">视觉风格：</span>${escHtml(style.overall_style || "-")}</p>
-      <p><span class="style-label">色调：</span>${escHtml(style.color_palette || "-")}</p>
-      <p><span class="style-label">氛围：</span>${escHtml(style.mood || "-")}</p>
-      <p><span class="style-label">参考作品：</span>${escHtml(style.film_reference || "-")}</p>
+      <p><span class="style-label">${t("style.overall")}：</span>${escHtml(style.overall_style || "-")}</p>
+      <p><span class="style-label">${t("style.palette")}：</span>${escHtml(style.color_palette || "-")}</p>
+      <p><span class="style-label">${t("style.mood")}：</span>${escHtml(style.mood || "-")}</p>
+      <p><span class="style-label">${t("style.filmRef")}：</span>${escHtml(style.film_reference || "-")}</p>
     `;
   }
 
@@ -267,8 +386,8 @@
     scenesList.innerHTML = scenes.map((s) => `
       <div class="info-card">
         <h5>${escHtml(s.name)}</h5>
-        <div class="card-line"><span class="card-label">描述：</span>${escHtml(s.description)}</div>
-        <div class="card-line"><span class="card-label">氛围：</span>${escHtml(s.mood)}</div>
+        <div class="card-line"><span class="card-label">${t("card.description")}：</span>${escHtml(s.description)}</div>
+        <div class="card-line"><span class="card-label">${t("card.mood")}：</span>${escHtml(s.mood)}</div>
       </div>
     `).join("");
   }
@@ -277,69 +396,208 @@
     charactersList.innerHTML = chars.map((c) => `
       <div class="info-card">
         <h5>${escHtml(c.name)}</h5>
-        <div class="card-line"><span class="card-label">外貌：</span>${escHtml(c.appearance)}</div>
-        <div class="card-line"><span class="card-label">性格：</span>${escHtml(c.personality)}</div>
-        <div class="card-line"><span class="card-label">定位：</span>${escHtml(c.role)}</div>
+        <div class="card-line"><span class="card-label">${t("card.appearance")}：</span>${escHtml(c.appearance)}</div>
+        <div class="card-line"><span class="card-label">${t("card.personality")}：</span>${escHtml(c.personality)}</div>
+        <div class="card-line"><span class="card-label">${t("card.role")}：</span>${escHtml(c.role)}</div>
       </div>
     `).join("");
   }
 
   // ── Prompts with checkboxes ──
+  function getPromptLang() {
+    var al = analysisLang ? analysisLang.value : "zh";
+    if (al === "en") return {label: "prompt.scenePrompt", field: "prompt", sendField: "prompt"};
+    if (al === "es") return {label: "prompt.spanishPrompt", field: "spanish_prompt", sendField: "spanish_prompt"};
+    return {label: "prompt.chinesePrompt", field: "chinese_prompt", sendField: "chinese_prompt"};
+  }
+
+  function getCharPromptLang() {
+    var al = analysisLang ? analysisLang.value : "zh";
+    if (al === "en") return {label: "prompt.charFrontView", field: "front_view", sendField: "front_view"};
+    if (al === "es") return {label: "prompt.spanishFrontView", field: "spanish_front_view", sendField: "spanish_front_view"};
+    return {label: "prompt.chineseFrontView", field: "chinese_front_view", sendField: "chinese_front_view"};
+  }
+
+  function getPromptFieldValue(p, field) {
+    if (field === "prompt") return p.prompt || "";
+    if (field === "chinese_prompt") return p.chinese_prompt || "";
+    if (field === "spanish_prompt") return p.spanish_prompt || "";
+    if (field === "front_view") return p.front_view || "";
+    if (field === "chinese_front_view") return p.chinese_front_view || "";
+    if (field === "spanish_front_view") return p.spanish_front_view || "";
+    return "";
+  }
+
   function renderScenePrompts(prompts) {
-    scenePromptList.innerHTML = prompts.map((p, i) => {
-      const promptId = "sp-" + i;
-      const chineseId = "spc-" + i;
-      return `
-      <div class="prompt-card" data-idx="${i}">
-        <div class="prompt-card-header">
-          <div class="prompt-card-header-left">
-            <input type="checkbox" class="prompt-checkbox" checked data-name="${escHtml(p.scene_name)}">
-            <span>${escHtml(p.scene_name)}</span>
-          </div>
-          <button class="lang-toggle" data-target="${promptId}">EN/中</button>
-        </div>
-        <div class="prompt-card-body">
-          <label>文生图提示词 (EN)：</label>
-          <textarea id="${promptId}" data-field="prompt">${escHtml(p.prompt)}</textarea>
-          <label>文生图提示词 (中文)：</label>
-          <textarea id="${chineseId}" data-field="chinese_prompt">${escHtml(p.chinese_prompt)}</textarea>
-        </div>
-      </div>`;
+    originalScenePrompts = prompts.map(function(p) { return {scene_name: p.scene_name, prompt: p.prompt, chinese_prompt: p.chinese_prompt}; });
+    originalScenePromptsCN = prompts.map(function(p) { return {scene_name: p.scene_name, chinese_prompt: p.chinese_prompt}; });
+    originalScenePromptsES = prompts.map(function(p) { return {scene_name: p.scene_name, spanish_prompt: p.spanish_prompt || ""}; });
+
+    var pl = getPromptLang();
+
+    scenePromptList.innerHTML = prompts.map(function(p, i) {
+      var val = getPromptFieldValue(p, pl.field);
+      return [
+      '<div class="prompt-card" data-idx="' + i + '">',
+        '<div class="prompt-card-header">',
+          '<div class="prompt-card-header-left">',
+            '<input type="checkbox" class="prompt-checkbox" checked data-name="' + escHtml(p.scene_name) + '">',
+            '<span>' + escHtml(p.scene_name) + '</span>',
+          '</div>',
+        '</div>',
+        '<div class="prompt-card-body">',
+          '<label>' + t(pl.label) + '</label>',
+          '<textarea data-field="' + pl.field + '" data-idx="' + i + '" data-type="scene">' + escHtml(val) + '</textarea>',
+        '</div>',
+      '</div>'].join("");
     }).join("");
 
-    // Toggle "selectAll" state
     updateSelectAllState();
-    // Wire checkboxes to update selectAll
-    document.querySelectorAll(".prompt-checkbox").forEach((cb) => {
+    document.querySelectorAll(".prompt-checkbox").forEach(function(cb) {
       cb.addEventListener("change", updateSelectAllState);
     });
   }
 
   function renderCharPrompts(prompts) {
-    charPromptList.innerHTML = prompts.map((p, i) => {
-      const enId = "cp-" + i;
-      const cnId = "cpc-" + i;
-      return `
-      <div class="prompt-card" data-idx="${i}">
-        <div class="prompt-card-header">
-          <div class="prompt-card-header-left">
-            <input type="checkbox" class="prompt-checkbox" checked data-name="${escHtml(p.name)}">
-            <span>${escHtml(p.name)}</span>
-          </div>
-          <button class="lang-toggle" data-target="${enId}">EN/中</button>
-        </div>
-        <div class="prompt-card-body">
-          <label>三视图提示词 (EN)：</label>
-          <textarea id="${enId}" data-field="front_view">${escHtml(p.front_view)}</textarea>
-          <label>三视图提示词 (中文)：</label>
-          <textarea id="${cnId}" data-field="chinese_front_view">${escHtml(p.chinese_front_view)}</textarea>
-        </div>
-      </div>`;
+    originalCharPrompts = prompts.map(function(p) { return {name: p.name, front_view: p.front_view, chinese_front_view: p.chinese_front_view}; });
+    originalCharPromptsCN = prompts.map(function(p) { return {name: p.name, chinese_front_view: p.chinese_front_view}; });
+    originalCharPromptsES = prompts.map(function(p) { return {name: p.name, spanish_front_view: p.spanish_front_view || ""}; });
+
+    var pl = getCharPromptLang();
+
+    charPromptList.innerHTML = prompts.map(function(p, i) {
+      var val = getPromptFieldValue(p, pl.field);
+      return [
+      '<div class="prompt-card" data-idx="' + i + '">',
+        '<div class="prompt-card-header">',
+          '<div class="prompt-card-header-left">',
+            '<input type="checkbox" class="prompt-checkbox" checked data-name="' + escHtml(p.name) + '">',
+            '<span>' + escHtml(p.name) + '</span>',
+          '</div>',
+        '</div>',
+        '<div class="prompt-card-body">',
+          '<label>' + t(pl.label) + '</label>',
+          '<textarea data-field="' + pl.field + '" data-idx="' + i + '" data-type="char">' + escHtml(val) + '</textarea>',
+        '</div>',
+      '</div>'].join("");
     }).join("");
 
     updateSelectAllState();
-    document.querySelectorAll(".prompt-checkbox").forEach((cb) => {
+    document.querySelectorAll(".prompt-checkbox").forEach(function(cb) {
       cb.addEventListener("change", updateSelectAllState);
+    });
+  }
+
+  var STYLE_SUFFIXES = {
+    realistic: {en: "Realistic oil painting style, fine brushstrokes, natural lighting, rich texture detail", zh: "写实油画风格，细腻笔触，自然光影，丰富的纹理细节", es: "Estilo de pintura realista al óleo, pinceladas finas, iluminación natural, rico detalle de textura"},
+    ghibli: {en: "Studio Ghibli animation style, soft dreamy colors, pastoral atmosphere, hand-drawn aesthetic", zh: "吉卜力动画风格，柔和梦幻色彩，田园氛围，手绘质感", es: "Estilo de animación Studio Ghibli, colores suaves y oníricos, atmósfera pastoral, estética dibujada a mano"},
+    cyberpunk: {en: "Cyberpunk style, neon lighting, dark background, futuristic tech aesthetic, high contrast", zh: "赛博朋克风格，霓虹灯光，暗调背景，未来科技感，高对比度", es: "Estilo cyberpunk, iluminación de neón, fondo oscuro, estética tecnológica futurista, alto contraste"},
+    inkwash: {en: "Chinese ink wash painting style, black-white-gray palette, negative space, brushstroke texture", zh: "水墨画风格，黑白灰基调，意境留白，毛笔笔触", es: "Estilo de tinta china, paleta blanco-negro-gris, espacio negativo, textura de pincel"},
+    shinkai: {en: "Makoto Shinkai animation style, exquisite lighting, vivid blue skies, translucent atmosphere, beautiful scenery", zh: "新海诚动画风格，极致光影，湛蓝天穹，透明感，唯美场景", es: "Estilo de animación Makoto Shinkai, iluminación exquisita, cielos azules vívidos, atmósfera traslúcida, paisajes hermosos"},
+    baroque: {en: "Baroque painting style, strong chiaroscuro, dramatic lighting, rich colors, Caravaggio-esque", zh: "巴洛克绘画风格，强烈的明暗对比，戏剧性光影，浓郁色彩，卡拉瓦乔式", es: "Estilo de pintura barroca, claro-oscuro intenso, iluminación dramática, colores ricos, al estilo Caravaggio"},
+    photorealistic: {en: "Photorealistic style, hyper-detailed, natural material textures, realistic lighting and shadows", zh: "照片级写实风格，超精细细节，自然材质质感，逼真光影", es: "Estilo fotorrealista, hiperdetallado, texturas de materiales naturales, iluminación y sombras realistas"},
+    noir: {en: "Film noir style, high-contrast black and white, hard shadows, smoky atmosphere, suspenseful mood", zh: "黑色电影风格，高对比黑白，硬朗阴影，烟雾弥漫，悬疑氛围", es: "Estilo de cine negro, blanco y negro de alto contraste, sombras duras, atmósfera ahumada, ambiente de suspense"},
+    watercolor: {en: "Watercolor painting style, soft color washes, translucent layers, paper texture", zh: "水彩画风格，柔和的色彩晕染，半透明层次，纸张纹理", es: "Estilo de acuarela, lavados de color suaves, capas traslúcidas, textura de papel"},
+    anime: {en: "Japanese anime style, cel shading, bold outlines, vibrant colors, expressive eyes, dynamic poses", zh: "日式动漫风格，赛璐珞上色，粗线条描边，鲜艳色彩，大眼睛表情丰富，动态姿势", es: "Estilo anime japonés, sombreado cel, contornos marcados, colores vibrantes, ojos expresivos, poses dinámicas"},
+    cg: {en: "CG render style, 3D computer graphics, smooth surfaces, realistic materials, global illumination, high detail", zh: "CG渲染风格，三维电脑图形，光滑表面，真实材质，全局光照，高细节", es: "Estilo CG, gráficos 3D por computadora, superficies suaves, materiales realistas, iluminación global, alto detalle"},
+    cartoon: {en: "American cartoon style, exaggerated features, thick outlines, flat colors, comic aesthetic, playful", zh: "美式卡通风格，夸张特征，粗轮廓线，平涂色彩，漫画美学，俏皮", es: "Estilo caricatura estadounidense, rasgos exagerados, contornos gruesos, colores planos, estética de cómic, divertido"},
+  };
+
+  // ──────── Save / Restore user edits ────────
+  function savePromptEdits() {
+    /* Only save fields whose textarea actually exists in the DOM.
+       This prevents empty-string overrides when switching languages. */
+    function _readFields(container, fieldNames) {
+      var cards = container.querySelectorAll(".prompt-card");
+      var result = [];
+      cards.forEach(function(card) {
+        var obj = {};
+        fieldNames.forEach(function(f) {
+          var ta = card.querySelector("textarea[data-field='" + f + "']");
+          if (ta) obj[f] = ta.value;
+        });
+        result.push(obj);
+      });
+      return result;
+    }
+
+    savedPromptData = {
+      scenes: _readFields(scenePromptList, ["prompt", "chinese_prompt", "spanish_prompt"]),
+      chars:  _readFields(charPromptList,  ["front_view", "chinese_front_view", "spanish_front_view"]),
+    };
+  }
+
+  function restoreSavedPrompts() {
+    if (!savedPromptData) return;
+
+    scenePromptList.querySelectorAll(".prompt-card").forEach(function(card, i) {
+      if (!savedPromptData.scenes[i]) return;
+      var fields = savedPromptData.scenes[i];
+      Object.keys(fields).forEach(function(key) {
+        var val = fields[key];
+        if (!val) return; // skip empty fields
+        var ta = card.querySelector("textarea[data-field='" + key + "']");
+        if (ta) ta.value = val;
+      });
+    });
+
+    charPromptList.querySelectorAll(".prompt-card").forEach(function(card, i) {
+      if (!savedPromptData.chars[i]) return;
+      var fields = savedPromptData.chars[i];
+      Object.keys(fields).forEach(function(key) {
+        var val = fields[key];
+        if (!val) return; // skip empty fields
+        var ta = card.querySelector("textarea[data-field='" + key + "']");
+        if (ta) ta.value = val;
+      });
+    });
+  }
+
+  function _stripStyleSuffix(val) {
+    /* Remove any known style suffix from the end of a prompt string.
+       Only strips the LAST occurrence to avoid over-stripping. */
+    if (!val) return val;
+    for (var s in STYLE_SUFFIXES) {
+      var suffixes = STYLE_SUFFIXES[s];
+      for (var lang in suffixes) {
+        var suffix = ", " + suffixes[lang];
+        if (val.endsWith(suffix)) {
+          return val.slice(0, -suffix.length);
+        }
+      }
+    }
+    return val;
+  }
+
+  function applyStyleToPrompts(style) {
+    const sfx = STYLE_SUFFIXES[style];
+    if (!sfx) return;
+
+    /* Helper: get the language key for a given data-field */
+    function _fieldLang(field) {
+      if (field === "prompt" || field === "front_view") return "en";
+      if (field.startsWith("chinese")) return "zh";
+      if (field.startsWith("spanish")) return "es";
+      return "en";
+    }
+
+    /* Strip old style from current textarea value, then append new one */
+    scenePromptList.querySelectorAll(".prompt-card").forEach(function(card) {
+      ["prompt", "chinese_prompt", "spanish_prompt"].forEach(function(field) {
+        var ta = card.querySelector("textarea[data-field='" + field + "']");
+        if (!ta) return;
+        var base = _stripStyleSuffix(ta.value);
+        ta.value = base + ", " + sfx[_fieldLang(field)];
+      });
+    });
+
+    charPromptList.querySelectorAll(".prompt-card").forEach(function(card) {
+      ["front_view", "chinese_front_view", "spanish_front_view"].forEach(function(field) {
+        var ta = card.querySelector("textarea[data-field='" + field + "']");
+        if (!ta) return;
+        var base = _stripStyleSuffix(ta.value);
+        ta.value = base + ", " + sfx[_fieldLang(field)];
+      });
     });
   }
 
@@ -370,30 +628,34 @@
 
   // ──────── Gather checked prompts ────────
   function gatherCheckedPrompts() {
-    const sceneCards = scenePromptList.querySelectorAll(".prompt-card");
-    const charCards  = charPromptList.querySelectorAll(".prompt-card");
-    const result = [];
+    var sceneCards = scenePromptList.querySelectorAll(".prompt-card");
+    var charCards  = charPromptList.querySelectorAll(".prompt-card");
+    var result = [];
 
-    sceneCards.forEach((card) => {
-      const cb = card.querySelector(".prompt-checkbox");
+    var pl = getPromptLang();
+    var sceneField = pl.sendField;
+    var charField = getCharPromptLang().sendField;
+
+    sceneCards.forEach(function(card) {
+      var cb = card.querySelector(".prompt-checkbox");
       if (!cb || !cb.checked) return;
-      const en = card.querySelector("textarea[data-field='prompt']");
-      const headerName = cb.dataset.name || "";
+      var ta = card.querySelector("textarea[data-field='" + sceneField + "']");
+      var headerName = cb.dataset.name || "";
       result.push({
         scene_name: headerName,
-        prompt: en ? en.value.trim() : "",
+        prompt: ta ? ta.value.trim() : "",
         type: "scene",
       });
     });
 
-    charCards.forEach((card) => {
-      const cb = card.querySelector(".prompt-checkbox");
+    charCards.forEach(function(card) {
+      var cb = card.querySelector(".prompt-checkbox");
       if (!cb || !cb.checked) return;
-      const en = card.querySelector("textarea[data-field='front_view']");
-      const headerName = cb.dataset.name || "";
+      var ta = card.querySelector("textarea[data-field='" + charField + "']");
+      var headerName = cb.dataset.name || "";
       result.push({
         name: headerName,
-        front_view: en ? en.value.trim() : "",
+        front_view: ta ? ta.value.trim() : "",
         type: "character",
       });
     });
@@ -403,18 +665,15 @@
 
   // ──────── Generate Images ────────
   async function handleGenerate() {
-    const apiKey = getDoubaoKey();
-    if (!apiKey) { setStatus("error", "请先配置豆包 API Key"); return; }
-
     const checked = gatherCheckedPrompts();
-    if (checked.length === 0) { setStatus("error", "请至少勾选一个提示词"); return; }
+    if (checked.length === 0) { setStatus("error", t("status.error_noPrompt")); return; }
 
     const sceneP = checked.filter((p) => p.type === "scene");
     const charP  = checked.filter((p) => p.type === "character");
 
     const total = checked.length;
-    showLoading(`正在生成图片... (0/${total})`);
-    setStatus("busy", "生成中...");
+    showLoading(t("loading.generating", { done: 0, total: total }));
+    setStatus("busy", t("status.generating"));
     generateBtn.disabled = true;
 
     // Show gallery tab
@@ -429,7 +688,7 @@
       return `
         <div class="gallery-item pending" data-name="${escHtml(name)}">
           <div class="gallery-img-wrap" style="display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:13px;">
-            排队中...
+            ${escHtml(t("gallery.pending"))}
           </div>
           <div class="gallery-item-footer">
             <span class="gallery-item-label">${escHtml(name)}</span>
@@ -444,7 +703,7 @@
         body: JSON.stringify({
           scene_prompts: sceneP,
           character_prompts: charP,
-          api_key: apiKey,
+          doubao_model: doubaoModel ? doubaoModel.value : "seedream45",
         }),
       });
 
@@ -459,22 +718,22 @@
         return `
           <div class="gallery-item" data-url="${escHtml(r.image)}" data-name="${escHtml(r.name)}">
             <div class="gallery-img-wrap" onclick="window.openPreview('${escHtml(r.image)}', '${escHtml(r.name)}')">
-              <img src="${escHtml(r.image)}" alt="${escHtml(r.name)}" loading="lazy" onerror="this.parentElement.innerHTML='<span style=color:var(--text3);font-size:13px>加载失败</span>'">
+              <img src="${escHtml(r.image)}" alt="${escHtml(r.name)}" loading="lazy" onerror="this.parentElement.innerHTML='<span style=color:var(--text3);font-size:13px>${escHtml(t("gallery.loadFailed"))}</span>'">
             </div>
             <div class="gallery-item-footer">
               <span class="gallery-item-label">${escHtml(r.name)}</span>
               <div class="gallery-item-actions">
-                <button class="gallery-action-btn preview-btn" onclick="window.openPreview('${escHtml(r.image)}', '${escHtml(r.name)}')" title="放大预览">&#128269;</button>
-                <button class="gallery-action-btn dl-btn" onclick="window.downloadImage('${escHtml(r.image)}', '${escHtml(r.name)}')" title="下载">&#11015;</button>
-                <button class="gallery-action-btn delete-btn" onclick="this.closest('.gallery-item').remove(); updateGalleryBadge();" title="删除">&#128465;</button>
+                <button class="gallery-action-btn preview-btn" onclick="window.openPreview('${escHtml(r.image)}', '${escHtml(r.name)}')" title="${escHtml(t("gallery.preview"))}">&#128269;</button>
+                <button class="gallery-action-btn dl-btn" onclick="window.downloadImage('${escHtml(r.image)}', '${escHtml(r.name)}')" title="${escHtml(t("gallery.download"))}">&#11015;</button>
+                <button class="gallery-action-btn delete-btn" onclick="this.closest('.gallery-item').remove(); updateGalleryBadge();" title="${escHtml(t("gallery.delete"))}">&#128465;</button>
               </div>
             </div>
           </div>`;
       }).join("");
 
-      setStatus("online", `生成完成 (${results.length} 张)`);
+      setStatus("online", t("status.generateDone", { count: results.length }));
     } catch (err) {
-      setStatus("error", "生成失败");
+      setStatus("error", t("status.error_network"));
     }
     hideLoading();
     generateBtn.disabled = false;
@@ -499,7 +758,7 @@
   // ──────── Preview modal ────────
   window.openPreview = function (url, name) {
     previewImage.src = url;
-    previewTitle.textContent = name || "预览";
+    previewTitle.textContent = name || t("modal.preview");
     previewModal.classList.remove("hidden");
     downloadBtn.dataset.url = url;
     downloadBtn.dataset.name = name || "image";

@@ -2,9 +2,9 @@
 """Novel Analyzer — AI-powered novel analysis, storyboarding & image generation."""
 
 import os
-import sys
 import json
-import re
+import threading
+import webbrowser
 from flask import Flask, render_template, request, jsonify, send_file
 import requests
 
@@ -35,79 +35,35 @@ DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 
 # ── Doubao (豆包/火山引擎) ──
 DOUBAO_URL = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
-DOUBAO_MODEL = "doubao-seedream-5-0-260128"
+DOUBAO_MODEL = "doubao-seedream-4-5-251128"
 
-
-# ═══════════════════════════════════════════════════════════════
-#  DeepSeek 分析 Prompt
-# ═══════════════════════════════════════════════════════════════
-
-ANALYSIS_SYSTEM_PROMPT = """你是一位资深的影视策划与文学分析专家。请严格按以下 JSON 格式分析用户提供的小说文本，不要输出任何额外文字。
-
-{
-  "scene_analysis": {
-    "segments": [
-      {
-        "id": 1,
-        "title": "段落标题",
-        "start_text": "该段起始的前30字",
-        "summary": "内容概要"
-      }
-    ],
-    "visual_style": {
-      "overall_style": "整体适合的视觉风格，如赛博朋克、水墨中国风、写实、动画、新海诚风格等",
-      "color_palette": "主色调描述",
-      "mood": "情绪氛围描述",
-      "film_reference": "可参考的影视作品风格"
-    },
-    "scenes_mentioned": [
-      { "name": "场景名", "description": "场景描述", "mood": "场景氛围" }
-    ],
-    "characters_mentioned": [
-      { "name": "角色名", "appearance": "外貌描述", "personality": "性格特征", "role": "在故事中的定位" }
-    ]
-  },
-  "prompts": {
-    "scene_prompts": [
-      {
-        "scene_name": "场景名称",
-        "prompt": "详细的英文文生图提示词，包含主体、环境、光线、构图、风格，适合Stable Diffusion/Midjourney使用",
-        "chinese_prompt": "对应的中文提示词"
-      }
-    ],
-    "character_prompts": [
-      {
-        "name": "角色名",
-        "front_view": "正面白底三视图英文提示词（full body, front view, back view, side view, white background, consistent character design）",
-        "chinese_front_view": "对应的中文提示词"
-      }
-    ]
-  },
-  "storyboard": [
-    {
-      "shot": 1,
-      "scene": "所属场景",
-      "shot_type": "景别（远景/全景/中景/近景/特写）",
-      "camera_movement": "运镜方式（固定/推/拉/摇/移/跟/升/降）",
-      "composition": "构图说明（三分法/对称/引导线/框架构图等）",
-      "lighting": "光影描述（自然光/侧光/逆光/戏剧光/高对比等）",
-      "content": "画面内容描述",
-      "duration_sec": 5,
-      "audio_hint": "音效或配乐提示（可选）"
-    }
-  ]
+# ── Model Configuration ──
+# Add new models here following the same format
+DEEPSEEK_MODELS = {
+    "flash": {"label": "DeepSeek V4 Flash", "model": "deepseek-v4-flash"},
+    "pro":   {"label": "DeepSeek V4 Pro",   "model": "deepseek-v4-pro"},
 }
 
-重要约束：
-1. scene_prompts 中的条目数量必须与 scene_analysis.scenes_mentioned 中的场景数量完全一致，每个场景都要有对应的提示词。
-2. character_prompts 中的条目数量必须与 scene_analysis.characters_mentioned 中的人物数量完全一致，每个人物都要有对应的三视图提示词。
-3. 每一条 prompt 和 front_view 都必须融入 visual_style 中确定的整体视觉风格、色调和氛围。
+DOUBAO_MODELS = {
+    "seedream4":  {"label": "Doubao Seedream 4.0", "model": "doubao-seedream-4-0-250828"},
+    "seedream45": {"label": "Doubao Seedream 4.5", "model": "doubao-seedream-4-5-251128"},
+    "seedream5":  {"label": "Doubao Seedream 5.0", "model": "doubao-seedream-5-0-260128"},
+}
 
-注意：
-- 尽量多提取细节，不要遗漏场景和人物
-- 场景提示词和角色提示词要足够详细，便于AI绘图
-- 分镜要专业、有电影感
-- 如果原文没有明确描述某些信息，根据上下文合理推断"""
+
+# ═══════════════════════════════════════════════════════════════
+#  DeepSeek 分析 Prompt (language-aware)
+# ═══════════════════════════════════════════════════════════════
+
+PROMPTS_DIR = os.path.join(os.path.dirname(__file__), "locales", "prompts")
+
+def _get_system_prompt(lang="zh"):
+    """Load system prompt for the given language. Falls back to zh."""
+    prompt_file = os.path.join(PROMPTS_DIR, f"{lang}.txt")
+    if not os.path.isfile(prompt_file):
+        prompt_file = os.path.join(PROMPTS_DIR, "zh.txt")
+    with open(prompt_file, "r", encoding="utf-8") as f:
+        return f.read()
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -121,9 +77,10 @@ def index():
 
 @app.route("/api/analyze", methods=["POST"])
 def analyze():
-    """分析小说文本"""
+    """分析小说文本（支持多语言输出）"""
     data = request.get_json(force=True)
     text = data.get("text", "").strip()
+    prompt_lang = data.get("prompt_lang", "zh").strip()
     api_key = data.get("api_key", "").strip() or DEEPSEEK_API_KEY
     if api_key in ("BACKEND_KEY", ""):
         api_key = DEEPSEEK_API_KEY
@@ -135,6 +92,19 @@ def analyze():
     if not api_key:
         return jsonify({"error": "请先配置 DeepSeek API Key"}), 400
 
+    deepseek_model_id = data.get("deepseek_model", "flash").strip()
+    deepseek_model = DEEPSEEK_MODELS.get(deepseek_model_id, {}).get("model", "deepseek-chat")
+
+    system_prompt = _get_system_prompt(prompt_lang)
+
+    # User prompt in the target language for better results
+    user_prompts = {
+        "zh": f"请分析以下小说文本：\n\n{text}",
+        "en": f"Please analyze the following novel text:\n\n{text}",
+        "es": f"Por favor analiza el siguiente texto de la novela:\n\n{text}",
+    }
+    user_content = user_prompts.get(prompt_lang, user_prompts["zh"])
+
     try:
         resp = requests.post(
             DEEPSEEK_URL,
@@ -143,10 +113,10 @@ def analyze():
                 "Content-Type": "application/json",
             },
             json={
-                "model": "deepseek-chat",
+                "model": deepseek_model,
                 "messages": [
-                    {"role": "system", "content": ANALYSIS_SYSTEM_PROMPT},
-                    {"role": "user", "content": f"请分析以下小说文本：\n\n{text}"},
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
                 ],
                 "response_format": {"type": "json_object"},
                 "max_tokens": 16384,
@@ -177,6 +147,9 @@ def analyze():
 def generate_images():
     """根据编辑后的提示词生成图片（调用豆包API）"""
     data = request.get_json(force=True)
+    doubao_model_id = data.get("doubao_model", "seedream45").strip()
+    doubao_model = DOUBAO_MODELS.get(doubao_model_id, {}).get("model", DOUBAO_MODEL)
+
     apikey = data.get("api_key", "").strip() or DOUBAO_API_KEY
 
     # If frontend sent a placeholder, use backend key
@@ -204,7 +177,7 @@ def generate_images():
             continue
 
         try:
-            image = _call_doubao(prompt, apikey)
+            image = _call_doubao(prompt, apikey, doubao_model)
             results.append({
                 "name": name,
                 "type": ptype,
@@ -216,10 +189,10 @@ def generate_images():
     return jsonify({"results": results})
 
 
-def _call_doubao(prompt, api_key):
+def _call_doubao(prompt, api_key, model_name=None):
     """调用豆包/火山引擎图片生成 API — 16:9 横版"""
     payload = {
-        "model": DOUBAO_MODEL,
+        "model": model_name or DOUBAO_MODEL,
         "prompt": prompt,
         "n": 1,
         "size": "2560x1440",
@@ -262,10 +235,12 @@ def image_proxy():
 
 @app.route("/api/config", methods=["GET"])
 def config():
-    """Return backend key state to frontend (keys never leave the server)."""
+    """Return backend key state + available models."""
     return jsonify({
         "has_deepseek": bool(DEEPSEEK_API_KEY),
         "has_doubao": bool(DOUBAO_API_KEY),
+        "deepseek_models": DEEPSEEK_MODELS,
+        "doubao_models": DOUBAO_MODELS,
     })
 
 
@@ -279,6 +254,16 @@ def reload_secrets_route():
     })
 
 
+@app.route("/api/locales/<lang>", methods=["GET"])
+def serve_locale(lang):
+    """Serve locale JSON for the given language code."""
+    locales_dir = os.path.join(os.path.dirname(__file__), "locales")
+    locale_file = os.path.join(locales_dir, f"{lang}.json")
+    if not os.path.isfile(locale_file):
+        return jsonify({"error": "Locale not found"}), 404
+    return send_file(locale_file, mimetype="application/json; charset=utf-8")
+
+
 @app.route("/api/health", methods=["GET"])
 def health():
     return jsonify({"status": "ok"})
@@ -286,10 +271,10 @@ def health():
 
 if __name__ == "__main__":
     port = 5050
-    print("╔══════════════════════════════════════════╗")
-    print("║     📖  Novel Analyzer  v1.0            ║")
-    print("╠══════════════════════════════════════════╣")
-    print(f"║  🌐  http://127.0.0.1:{port}              ║")
-    print("║  💡  输入小说 → AI分析 → 编辑 → 生成图片 ║")
-    print("╚══════════════════════════════════════════╝")
+    print("Novel Analyzer v1.0")
+    print(f"Open http://127.0.0.1:{port}")
+    print("Flow: paste novel text -> analyze -> edit prompts -> generate images")
+    # Auto-open browser after server starts (skip Flask debug reload)
+    if not os.environ.get("WERKZEUG_RUN_MAIN"):
+        threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
     app.run(host="0.0.0.0", port=port, debug=True)
